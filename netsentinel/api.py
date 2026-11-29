@@ -4,6 +4,7 @@
 """
 from __future__ import annotations
 
+import os
 import tempfile
 import threading
 import time
@@ -20,12 +21,20 @@ from .export import FORMATS, SEVERITY_ORDER, filter_alerts, render
 from .notify import WebhookNotifier
 from .simulator import ATTACK_TYPES, Sim
 from .store import AlertStore
+from .intel import ThreatIntel
+from .rules import RuleEngine
 from .suppress import Suppressor
 
 app = FastAPI(title="NetSentinel", version="1.0.0", description="Hybrid ML network intrusion detection")
 store = AlertStore(Path(tempfile.gettempdir()) / "netsentinel_alerts.db")
 notifier = WebhookNotifier()  # no-op unless NETSENTINEL_WEBHOOK_URL is set
 suppressor = Suppressor.load()  # suppressions.yml / NETSENTINEL_SUPPRESSIONS
+intel = ThreatIntel.load()      # NETSENTINEL_INTEL / ./intel/ blocklists (empty = R7 off)
+
+
+def new_rules() -> RuleEngine:
+    """Fresh rule state per analysis, with HOME_NET and blocklists from the environment."""
+    return RuleEngine(home_net=os.environ.get("NETSENTINEL_HOME_NET"), intel=intel)
 
 SAMPLE_ALERT = {"ts": 0, "attack": "Test alert", "severity": "critical", "src": "10.0.0.5", "dst": "203.0.113.9",
                 "dport": 443, "source": "test", "confidence": 1.0, "mitre_id": "T0000", "mitre_name": "Webhook test",
@@ -126,7 +135,7 @@ async def upload_pcap(file: UploadFile = File(...)):
     with tempfile.NamedTemporaryFile(suffix=".pcap", delete=False) as tmp:
         tmp.write(data)
     try:
-        result = analyse_packets(get_detector(), read_pcap(tmp.name), suppressor=suppressor)
+        result = analyse_packets(get_detector(), read_pcap(tmp.name), rules=new_rules(), suppressor=suppressor)
     except Exception as e:  # malformed capture
         raise HTTPException(400, f"could not parse pcap: {e}") from e
     finally:
@@ -141,7 +150,7 @@ def _replay(req: DemoRequest):
     det = get_detector()
     pkts = Sim(req.seed).scenario(duration=req.duration, attacks=[a for a in req.attacks if a in ATTACK_TYPES], attack_count=1)
     t0, wall0 = pkts[0].ts, time.time()
-    for flow, label, alert in det.run(pkts, batch=32):
+    for flow, label, alert in det.run(pkts, batch=32, rules=new_rules()):
         if not _demo["running"]:
             break
         lag = (flow.last - t0) / req.speed - (time.time() - wall0)   # pace replay to (sim time / speed)
@@ -153,6 +162,12 @@ def _replay(req: DemoRequest):
         if alert:
             record_alert(alert.to_dict())
     _demo["running"] = False
+
+
+@app.get("/api/intel")
+def list_intel():
+    """Loaded threat-intel blocklists (R7): entries per file."""
+    return {"entries": len(intel), "sources": intel.sources, "skipped_lines": intel.skipped}
 
 
 @app.get("/api/suppressions")

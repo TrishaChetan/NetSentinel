@@ -52,13 +52,14 @@ class RuleEngine:
     def __init__(self, scan_ports=25, scan_window=60, flood_flows=100, flood_window=10,
                  brute_flows=10, brute_window=60, dns_len=150, dns_count=20, cooldown=120,
                  exfil_bytes=1_000_000, exfil_ratio=10.0, rare_peers=2, warmup_flows=200,
-                 beacon_min=8, beacon_jitter=0.1, beacon_interval=(5, 3600), home_net=None):
+                 beacon_min=8, beacon_jitter=0.1, beacon_interval=(5, 3600), home_net=None, intel=None):
         self.cfg = dict(scan_ports=scan_ports, scan_window=scan_window, flood_flows=flood_flows,
                         flood_window=flood_window, brute_flows=brute_flows, brute_window=brute_window,
                         dns_len=dns_len, dns_count=dns_count, exfil_bytes=exfil_bytes,
                         exfil_ratio=exfil_ratio, rare_peers=rare_peers, warmup_flows=warmup_flows,
                         beacon_min=beacon_min, beacon_jitter=beacon_jitter, beacon_interval=beacon_interval)
         self.home_net = parse_home_net(home_net)
+        self.intel = intel                     # ThreatIntel blocklists for R7 (None = off)
         self.peers: dict[str, set] = defaultdict(set)  # external dst -> internal hosts that talked to it
         self.seen_flows = 0
         self.cooldown = cooldown
@@ -120,9 +121,36 @@ class RuleEngine:
             "R6-BEACON", "C2-Beacon", f.src, f.dst, f.start,
             f"{len(recent)} connections to port {f.dport} every {mean:.0f}s (jitter {cv:.0%})", "high"))
 
+    def _blocklist(self, f: Flow) -> list[RuleHit]:
+        """R7: traffic with an address on a threat-intel blocklist.
+
+        Outbound (an internal host reaching a listed IP) usually means malware
+        calling its C2 or a download from known-bad infrastructure: high.
+        Inbound from a listed IP is mostly scanning and exploit attempts: medium.
+        Alerts once an hour per pair, since one infected host talks a lot."""
+        src_in, dst_in = self._internal(f.src), self._internal(f.dst)
+        if src_in and not dst_in:
+            m, attack, sev, way = self.intel.lookup(f.dst), "Blocklist-Outbound", "high", "to"
+        elif dst_in and not src_in:
+            m, attack, sev, way = self.intel.lookup(f.src), "Blocklist-Inbound", "medium", "from"
+        else:
+            return []
+        if m is None:
+            return []
+        key = ("intel", f.src, f.dst)
+        if f.start - self.last_fired.get(key, -1e18) < 3600:
+            return []
+        self.last_fired[key] = f.start
+        listed = m.ip if m.network.endswith(("/32", "/128")) else f"{m.ip} (in {m.network})"
+        what = f" — {m.label}" if m.label else ""
+        return [RuleHit("R7-BLOCKLIST", attack, f.src, f.dst, f.start,
+                        f"traffic {way} {listed} on blocklist {m.source}{what} (port {f.dport})", sev)]
+
     def observe(self, f: Flow) -> list[RuleHit]:
         c, ts, hits = self.cfg, f.start, []
         self.seen_flows += 1
+        if self.intel is not None and len(self.intel):
+            hits += self._blocklist(f)
         if self._internal(f.src) and not self._internal(f.dst):
             self.peers[f.dst].add(f.src)
             up = sum(p.length for p in f.fwd); down = sum(p.length for p in f.bwd)

@@ -21,6 +21,7 @@ from .export import SEVERITY_ORDER, filter_alerts, format_from_path, render
 from .notify import WebhookNotifier
 from .summary import format_summary, summarize
 from .suppress import Suppressor
+from .intel import ThreatIntel
 from .rules import RuleEngine, parse_home_net
 from .simulator import ATTACK_TYPES, Sim, write_pcap
 
@@ -53,6 +54,8 @@ def main(argv=None):
                        help="internal networks, e.g. '10.0.0.0/8,100.64.0.0/10' (default: RFC 1918)")
     for p in (a, lv):
         p.add_argument("--suppressions", help="YAML file of known-good activity to silence (default: suppressions.yml)")
+        p.add_argument("--intel", action="append", metavar="FILE_OR_DIR",
+                       help="IP/CIDR blocklist (repeatable; default: NETSENTINEL_INTEL or ./intel/)")
     args = ap.parse_args(argv)
 
     if args.cmd == "simulate":
@@ -74,12 +77,18 @@ def main(argv=None):
             json.dump(s, open(args.json, "w"), indent=2)
         return
 
+    try:
+        intel = ThreatIntel.load(args.intel)
+    except OSError as e:
+        ap.error(f"can't read blocklist: {e}")
+    if len(intel):
+        print(f"{len(intel)} blocklisted address(es)/network(s) from {', '.join(intel.sources)}")
     suppressor = Suppressor.load(args.suppressions)
     if suppressor.entries:
         print(f"{len(suppressor.entries)} suppression(s) loaded")
     det = Detector.load()
     if args.cmd == "analyze":
-        r = analyse_packets(det, read_pcap(args.pcap), rules=RuleEngine(home_net=home_net), suppressor=suppressor)
+        r = analyse_packets(det, read_pcap(args.pcap), rules=RuleEngine(home_net=home_net, intel=intel), suppressor=suppressor)
         for al in r["alerts"]:
             show(al)
         print(f"\n{r['flows']} flows, {len(r['alerts'])} alerts in {r['seconds']} s"
@@ -97,7 +106,7 @@ def main(argv=None):
         print(f"sniffing {args.iface or 'default interface'} … Ctrl+C to stop")
         if notifier.enabled:
             print("webhook notifications on (NETSENTINEL_WEBHOOK_URL)")
-        for _, _, al in det.run(sniff_live(args.iface, args.bpf), batch=16, rules=RuleEngine(home_net=home_net)):
+        for _, _, al in det.run(sniff_live(args.iface, args.bpf), batch=16, rules=RuleEngine(home_net=home_net, intel=intel)):
             if al:
                 d = al.to_dict()
                 if suppressor.check(d):

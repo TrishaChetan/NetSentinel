@@ -20,6 +20,7 @@ window-based rules for attacks that only show up in aggregate. Alerts are mapped
 - **SIEM export**: download alerts as CSV or JSON Lines (with `@timestamp`, ready for Elastic, Splunk or Wazuh) from `GET /api/alerts/export?format=jsonl&min_severity=high&status=open`, or from the CLI with `analyze capture.pcap --export alerts.jsonl --min-severity high`.
 - **Configurable HOME_NET**: tell NetSentinel which ranges are yours with `--home-net "10.0.0.0/8,100.64.0.0/10"` (or `NETSENTINEL_HOME_NET`), just like Snort/Suricata's `$HOME_NET`. Defaults to RFC 1918; IPv6 supported.
 - **Suppressions**: silence known-good activity (the IT scanner, nightly backups, a pen-test laptop) without turning rules off. List entries in `suppressions.yml` — match on `attack`, `src`/`dst` (IP or CIDR) and `dport`, each with a `reason` and an optional `expires` date (see `suppressions.example.yml`). Applies to pcap analysis, the dashboard and `live` capture; suppressed alerts are counted (`GET /api/suppressions` shows hits per entry) rather than silently dropped. Use `--suppressions FILE` or `NETSENTINEL_SUPPRESSIONS` for another file.
+- **Threat-intel blocklists (rule R7)**: point NetSentinel at IP/CIDR lists with `--intel FILE_OR_DIR` (repeatable), `NETSENTINEL_INTEL`, or by dropping files in `intel/`. Free feeds load as downloaded: abuse.ch Feodo Tracker CSV, Spamhaus DROP, FireHOL `.netset`/`.ipset`, or any list with an IP or CIDR first on each line. An internal host talking **to** a listed address is a high alert (malware calling home), traffic **from** one is medium (scanning, exploit attempts). Alerts name the list and its label, e.g. `traffic to 198.51.100.23 on blocklist feodo.csv — QakBot`. `GET /api/intel` shows what's loaded.
 - **Inputs**: pcap/pcapng files, live interface sniffing, or the built-in traffic simulator.
 - **Dashboard**: live KPIs, alert timeline, attack breakdown, triage workflow (open → investigating → resolved / false positive).
 
@@ -50,6 +51,7 @@ flowchart LR
 | DNS tunnelling | T1071.004 | RF + rule R4 (≥20 oversized queries / 60 s) |
 | Slowloris | T1499.002 | RF + Isolation Forest |
 | Data exfiltration | T1048 | RF + Isolation Forest + rule R5 (large upload to rare external host) |
+| Known-bad IP (blocklist) | T1071 out / T1595 in | rule R7: traffic between an internal host and an address on a loaded threat-intel list. Once an hour per pair |
 | C2 beaconing | T1071 / T1573 | rule R6: an internal host checks in with one outside server on a steady timer (≥8 connections, gaps within 10% of each other, every 5 s–1 h). Alerts once an hour per beacon. Try it with `Sim().scenario(attacks=["C2-Beacon"])` |
 
 ## Quick start

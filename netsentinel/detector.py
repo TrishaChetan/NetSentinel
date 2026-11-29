@@ -35,6 +35,9 @@ MITRE = {
     "SSH-BruteForce": ("T1110.001", "Brute Force: Password Guessing", "high"),
     "DNS-Tunneling": ("T1071.004", "Application Layer Protocol: DNS", "high"),
     "Exfiltration": ("T1048", "Exfiltration Over Alternative Protocol", "critical"),
+    "C2-Beacon": ("T1071", "Application Layer Protocol (C2 beaconing)", "high"),
+    "Blocklist-Outbound": ("T1071", "Application Layer Protocol (contact with known-bad infrastructure)", "high"),
+    "Blocklist-Inbound": ("T1595", "Active Scanning (traffic from a known-bad source)", "medium"),
     "Anomaly": ("—", "Unknown anomalous behaviour (possible zero-day)", "medium"),
 }
 
@@ -136,7 +139,7 @@ class Detector:
             for f, lab, c, a, sc in zip(buf, labels, conf, anom, scores):
                 alert = None
                 for h in rules.observe(f):
-                    m = MITRE[h.attack]
+                    m = MITRE.get(h.attack, ("—", h.attack, h.severity))
                     ra = Alert(h.ts, h.attack, h.severity, h.src, h.dst, f.dport, f"rule:{h.rule}", 1.0, m[0], m[1], h.detail)
                     if emit(ra):
                         alert = ra
