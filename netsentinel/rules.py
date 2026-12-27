@@ -52,18 +52,21 @@ class RuleEngine:
     def __init__(self, scan_ports=25, scan_window=60, flood_flows=100, flood_window=10,
                  brute_flows=10, brute_window=60, dns_len=150, dns_count=20, cooldown=120,
                  exfil_bytes=1_000_000, exfil_ratio=10.0, rare_peers=2, warmup_flows=200,
-                 beacon_min=8, beacon_jitter=0.1, beacon_interval=(5, 3600), home_net=None, intel=None):
+                 beacon_min=8, beacon_jitter=0.1, beacon_interval=(5, 3600), sweep_hosts=10,
+                 home_net=None, intel=None):
         self.cfg = dict(scan_ports=scan_ports, scan_window=scan_window, flood_flows=flood_flows,
                         flood_window=flood_window, brute_flows=brute_flows, brute_window=brute_window,
                         dns_len=dns_len, dns_count=dns_count, exfil_bytes=exfil_bytes,
                         exfil_ratio=exfil_ratio, rare_peers=rare_peers, warmup_flows=warmup_flows,
-                        beacon_min=beacon_min, beacon_jitter=beacon_jitter, beacon_interval=beacon_interval)
+                        beacon_min=beacon_min, beacon_jitter=beacon_jitter, beacon_interval=beacon_interval,
+                        sweep_hosts=sweep_hosts)
         self.home_net = parse_home_net(home_net)
         self.intel = intel                     # ThreatIntel blocklists for R7 (None = off)
         self.peers: dict[str, set] = defaultdict(set)  # external dst -> internal hosts that talked to it
         self.seen_flows = 0
         self.cooldown = cooldown
         self.scan: dict[tuple, deque] = defaultdict(deque)     # (src,dst) -> (ts, port)
+        self.sweep: dict[tuple, deque] = defaultdict(deque)    # (src,dport) -> (ts, dst)
         self.halfopen: dict[str, deque] = defaultdict(deque)   # dst -> ts
         self.ssh: dict[tuple, deque] = defaultdict(deque)      # (src,dst) -> ts
         self.dns: dict[str, deque] = defaultdict(deque)        # src -> ts
@@ -167,7 +170,11 @@ class RuleEngine:
 
         if f.proto == TCP:
             d = self.scan[(f.src, f.dst)]
-            d.append((ts, f.dport)); self._trim(d, ts, c["scan_window"])
+            # A probe learns that a port is open and leaves without exchanging data. Flows that
+            # carry payload are real use (passive FTP opens a new high port for every file).
+            if not any(p.payload for p in pk):
+                d.append((ts, f.dport))
+            self._trim(d, ts, c["scan_window"])
             ports = {p for _, p in d}
             if len(ports) >= c["scan_ports"]:
                 hits += self._fire(("scan", f.src, f.dst), ts, RuleHit(
@@ -184,6 +191,17 @@ class RuleEngine:
                     "R2-SYNFLOOD", "DoS-SYNFlood", "multiple", f.dst, ts,
                     f"{len(d)} half-open connections in {c['flood_window']}s", "high"))
 
+        # R8: horizontal sweep (zmap, masscan, worms): one source tries the same port on many
+        # hosts and gets no answer. R1 can't see it because each host is probed on one port.
+        if syn_only and f.fwd and all(p.flags == "S" for p in pk):
+            d = self.sweep[(f.src, f.dport)]
+            d.append((ts, f.dst)); self._trim(d, ts, c["scan_window"])
+            hosts = {h for _, h in d}
+            if len(hosts) >= c["sweep_hosts"]:
+                hits += self._fire(("sweep", f.src, f.dport), ts, RuleHit(
+                    "R8-SWEEP", "PortScan", f.src, "multiple", ts,
+                    f"port {f.dport} probed on {len(hosts)} hosts in {c['scan_window']}s, no answers", "medium"))
+
         if f.proto == TCP and f.dport == 22 and len(pk) < 25:
             d = self.ssh[(f.src, f.dst)]
             d.append(ts); self._trim(d, ts, c["brute_window"])
@@ -192,11 +210,16 @@ class RuleEngine:
                     "R3-SSHBRUTE", "SSH-BruteForce", f.src, f.dst, ts,
                     f"{len(d)} short SSH sessions in {c['brute_window']}s", "high"))
 
-        if f.proto == UDP and f.dport == 53 and f.fwd and max(p.payload for p in f.fwd) >= c["dns_len"]:
+        if f.proto == UDP and f.dport == 53:
+            # Count queries, not flows: real tunnels (iodine, dnscat...) push hundreds of
+            # queries through one socket, which is a single flow.
             d = self.dns[f.src]
-            d.append(ts); self._trim(d, ts, 60)
-            if len(d) >= c["dns_count"]:
-                hits += self._fire(("dns", f.src), ts, RuleHit(
-                    "R4-DNSTUNNEL", "DNS-Tunneling", f.src, f.dst, ts,
-                    f"{len(d)} oversized DNS queries (≥{c['dns_len']} B) in 60s", "high"))
+            for p in f.fwd:
+                if p.payload < c["dns_len"]:
+                    continue
+                d.append(p.ts); self._trim(d, p.ts, 60)
+                if len(d) >= c["dns_count"]:
+                    hits += self._fire(("dns", f.src), p.ts, RuleHit(
+                        "R4-DNSTUNNEL", "DNS-Tunneling", f.src, f.dst, p.ts,
+                        f"{len(d)} oversized DNS queries (≥{c['dns_len']} B) in 60s", "high"))
         return hits

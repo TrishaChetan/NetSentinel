@@ -1,7 +1,10 @@
 """Train + evaluate NetSentinel.
 
-    python -m netsentinel.train                        # simulated traffic (offline)
-    python -m netsentinel.train --cicids MachineLearningCVE/   # CIC-IDS2017 CSV folder
+    python -m netsentinel.train                  # simulated traffic only (offline)
+    python -m netsentinel.train --real-benign    # recommended: also learn "normal" from real captures
+
+`--real-benign` needs `python -m netsentinel.datasets` first. The experiments below
+use simulated data; for results on real data run `python -m netsentinel.benchmark`.
 
 Evaluation protocol (simulated data):
   * Train and test come from DIFFERENT simulation seeds (no flow leakage).
@@ -12,7 +15,6 @@ Evaluation protocol (simulated data):
 from __future__ import annotations
 
 import argparse
-import glob
 import json
 from pathlib import Path
 
@@ -27,46 +29,12 @@ from .simulator import ATTACK_TYPES, Sim
 ROOT = Path(__file__).resolve().parent.parent
 REPORTS = ROOT / "reports"
 
-CIC_MAP = {
-    "Destination Port": "dst_port", "Protocol": "protocol", "Flow Duration": "duration",
-    "Total Fwd Packets": "fwd_pkts", "Total Backward Packets": "bwd_pkts",
-    "Total Length of Fwd Packets": "fwd_bytes", "Total Length of Bwd Packets": "bwd_bytes",
-    "Packet Length Mean": "pkt_len_mean", "Packet Length Std": "pkt_len_std",
-    "Max Packet Length": "pkt_len_max", "Min Packet Length": "pkt_len_min",
-    "Fwd Packet Length Mean": "fwd_pkt_len_mean", "Bwd Packet Length Mean": "bwd_pkt_len_mean",
-    "Flow Bytes/s": "flow_bytes_s", "Flow Packets/s": "flow_pkts_s",
-    "Flow IAT Mean": "iat_mean", "Flow IAT Std": "iat_std", "Flow IAT Max": "iat_max", "Flow IAT Min": "iat_min",
-    "SYN Flag Count": "syn_cnt", "FIN Flag Count": "fin_cnt", "RST Flag Count": "rst_cnt",
-    "PSH Flag Count": "psh_cnt", "ACK Flag Count": "ack_cnt", "Down/Up Ratio": "down_up_ratio",
-    "Average Packet Size": "avg_payload",
-}
-
-
 def simulated(seeds, duration=900) -> tuple[pd.DataFrame, np.ndarray]:
     frames, labels = [], []
     for s in seeds:
         flows = list(assemble(Sim(s).scenario(duration=duration, attack_count=3)))
         frames.append(to_frame(flows)); labels += [f.label for f in flows]
     return pd.concat(frames, ignore_index=True), np.array(labels)
-
-
-def load_cicids(folder: str, max_rows: int) -> tuple[pd.DataFrame, np.ndarray]:
-    files = sorted(glob.glob(str(Path(folder) / "*.csv")))
-    if not files:
-        raise SystemExit(f"No CSV files in {folder}")
-    df = pd.concat((pd.read_csv(f, low_memory=False) for f in files), ignore_index=True)
-    df.columns = [c.strip() for c in df.columns]
-    df = df.replace([np.inf, -np.inf], np.nan).dropna()
-    if len(df) > max_rows:
-        df = df.groupby("Label", group_keys=False).apply(lambda g: g.sample(min(len(g), max(2000, int(max_rows * len(g) / len(df)))), random_state=1))
-    X = pd.DataFrame({dst: df[src] if src in df else 0 for src, dst in CIC_MAP.items()})
-    X["duration"] = X["duration"] / 1e6  # CIC stores microseconds
-    for col in FEATURES:
-        if col not in X:
-            X[col] = 0.0
-    X["payload_bytes"] = X["fwd_bytes"] + X["bwd_bytes"]
-    X["up_down_bytes_ratio"] = X["fwd_bytes"] / (X["bwd_bytes"] + 1.0)
-    return X[FEATURES].astype(float), df["Label"].str.strip().str.replace("BENIGN", "BENIGN").values
 
 
 def incident_test(det: Detector, attack: str, seeds=(300, 301, 302)) -> str:
@@ -109,21 +77,25 @@ def _cm_plot(cm, classes, path, title):
 
 def main(argv=None):
     ap = argparse.ArgumentParser()
-    ap.add_argument("--cicids", help="folder with CIC-IDS2017 MachineLearningCVE CSVs")
-    ap.add_argument("--max-rows", type=int, default=300_000)
+    ap.add_argument("--real-benign", nargs="?", const="", metavar="PCAP_DIR",
+                    help="add benign flows from real captures (default folder: the nDPI download)")
     ap.add_argument("--skip-zero-day", action="store_true", help="skip the leave-one-attack-out experiment")
     args = ap.parse_args(argv)
     REPORTS.mkdir(exist_ok=True)
 
-    if args.cicids:
-        from sklearn.model_selection import train_test_split
-        X, y = load_cicids(args.cicids, args.max_rows)
-        Xtr, Xte, ytr, yte = train_test_split(X, y, test_size=0.3, stratify=y, random_state=1)
-        source = "CIC-IDS2017"
-    else:
-        Xtr, ytr = simulated(range(1, 9))
-        Xte, yte = simulated(range(100, 104))
-        source = "simulated (train seeds 1-8, test seeds 100-103)"
+    Xtr, ytr = simulated(range(1, 9))
+    Xte, yte = simulated(range(100, 104))
+    source = "simulated (train seeds 1-8, test seeds 100-103)"
+    if args.real_benign is not None:
+        from . import datasets
+        from .benchmark import _load, benign_flows
+        folder = Path(args.real_benign or datasets.NDPI_DIR / datasets.NDPI_SUBDIR)
+        if not folder.is_dir():
+            ap.error(f"{folder} not found; run: python -m netsentinel.datasets")
+        real = benign_flows(_load(datasets.list_captures(folder)[0]))
+        Xtr = pd.concat([Xtr, real], ignore_index=True)
+        ytr = np.r_[ytr, ["BENIGN"] * len(real)]
+        source += f" + {len(real)} real benign training flows"
     print(f"[data] {source}: train={len(Xtr)} flows, test={len(Xte)} flows")
     print(pd.Series(ytr).value_counts().to_string())
 
