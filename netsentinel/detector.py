@@ -149,7 +149,7 @@ class Detector:
                     evidence[key] = ev
                     if len(ev) >= MIN_EVIDENCE.get(lab, 1):
                         m = MITRE.get(lab, ("—", lab, "medium"))
-                        ma = Alert(f.start, lab, m[2], f.src, f.dst, f.dport, "ml", round(float(c), 3), m[0], m[1],
+                        ma = Alert(f.start, str(lab), m[2], f.src, f.dst, f.dport, "ml", round(float(c), 3), m[0], m[1],
                                    f"{len(ev)} flow(s) classified as {lab} in {int(EVIDENCE_WINDOW)}s "
                                    f"(latest: {len(f.fwd)}→/{len(f.bwd)}← pkts)")
                         if emit(ma):

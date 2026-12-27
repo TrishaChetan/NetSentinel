@@ -5,7 +5,7 @@ user traffic and six attack families. It lets the whole IDS pipeline
 (packets -> flows -> features -> models -> alerts) run and be tested offline,
 and it can write a real .pcap so the same traffic can be opened in Wireshark.
 
-For the evaluation chapter, train on CIC-IDS2017 instead (see train.py).
+For results on real traffic, see benchmark.py.
 """
 from __future__ import annotations
 

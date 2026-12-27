@@ -8,7 +8,7 @@
 | Isolation Forest (unsupervised) | Flags flows unlike anything in the benign baseline → novel attacks | Misses attacks built from many *normal-looking* flows; ~1% of benign flows look unusual |
 | Window rules | Sees aggregate behaviour (one source, hundreds of ports) | Needs hand-tuned thresholds; only covers known patterns |
 
-The leave-one-attack-out experiment in the README quantifies this: each layer alone has gaps, together they detected every unseen family.
+The leave-one-attack-out experiment in the README quantifies this: each layer alone has gaps, and together they detected every unseen family *in simulation*. On real CIC-IDS2017 flows the anomaly layer flags under 2% of four of the six unseen families.
 
 ## Flow assembly
 

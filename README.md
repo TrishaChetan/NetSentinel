@@ -13,8 +13,8 @@ window-based rules for attacks that only show up in aggregate. Alerts are mapped
 - **Packet → flow engine**: bidirectional 5-tuple flows with FIN/RST close, TIME_WAIT handling, idle/active timeouts, and 29 CIC-IDS2017-style features.
 - **Layer 1 — Random Forest** multi-class classifier (6 attack families + benign).
 - **Layer 2 — Isolation Forest** trained on benign traffic only, for zero-day / novel behaviour.
-- **Layer 3 — Rule engine** (like Snort/Suricata thresholds): port scan, SYN flood, SSH brute force, DNS tunnelling, and exfiltration to rare destinations.
-- **Alert hygiene**: per-class evidence thresholds, de-duplication and cooldowns — **0 false alerts/hour** on attack-free test traffic.
+- **Layer 3 — Rule engine** (like Snort/Suricata thresholds): port scan, network sweep, SYN flood, SSH brute force, DNS tunnelling, and exfiltration to rare destinations.
+- **Alert hygiene**: per-class evidence thresholds, de-duplication and cooldowns. With real benign traffic in training, 2.8% of real benign captures raise a false alert (see [Evaluation](#evaluation)).
 - **Traffic summary**: `python -m netsentinel.cli summary capture.pcap` gives a one-screen overview — packets, bytes, rate, protocol mix, internal/external direction, top talkers and destinations, busiest ports and heaviest conversations — plus a warning on high SYN-only counts. No trained model needed; also included as `summary` in pcap analysis results.
 - **Webhook alerts**: set `NETSENTINEL_WEBHOOK_URL` (Slack, Discord, Teams or any HTTP endpoint) and alerts at or above `NETSENTINEL_WEBHOOK_MIN_SEVERITY` (default `high`) are pushed as they happen — from the dashboard, pcap uploads and `live` capture. `POST /api/webhook/test` sends a sample alert to check the setup.
 - **SIEM export**: download alerts as CSV or JSON Lines (with `@timestamp`, ready for Elastic, Splunk or Wazuh) from `GET /api/alerts/export?format=jsonl&min_severity=high&status=open`, or from the CLI with `analyze capture.pcap --export alerts.jsonl --min-severity high`.
@@ -46,7 +46,7 @@ flowchart LR
 | Attack | MITRE ATT&CK | Primary detector |
 |---|---|---|
 | SYN flood (DoS) | T1498.001 | RF + rule R2 (≥100 half-open from many sources / 10 s) |
-| Port scan (fast & stealthy) | T1046 | RF + rule R1 (≥25 ports / 60 s) |
+| Port scan (fast & stealthy) | T1046 | RF + rules R1 (≥25 ports on one host / 60 s) and R8 (one port on ≥10 hosts / 60 s) |
 | SSH brute force | T1110.001 | RF + rule R3 (≥10 short SSH sessions / 60 s) |
 | DNS tunnelling | T1071.004 | RF + rule R4 (≥20 oversized queries / 60 s) |
 | Slowloris | T1499.002 | RF + Isolation Forest |
@@ -61,7 +61,8 @@ git clone https://github.com/TrishaChetan/NetSentinel.git && cd NetSentinel
 python -m venv .venv && source .venv/bin/activate      # Windows: .venv\Scripts\activate
 pip install -r requirements.txt
 
-python -m netsentinel.train              # ~1-2 min, trains on simulated traffic
+python -m netsentinel.datasets           # downloads real traffic (~100 MB)
+python -m netsentinel.train --real-benign   # leave the flag off to train offline on simulated traffic only
 uvicorn netsentinel.api:app --reload     # open http://127.0.0.1:8000 → "Live attack demo"
 ```
 
@@ -89,9 +90,77 @@ Interactive docs at `/docs`.
 
 ## Evaluation
 
-Train and test sets come from **different simulation seeds**, so no flow appears in both.
+Results on real data come first. The simulated results further down show that the pipeline works, not how well it does on a real network.
 
-### Experiment 1 — known attacks (flow-level)
+### Real flows: CIC-IDS2017
+
+56,580 labelled flows from the [OC2 Lab sample](https://github.com/Western-OC2-Lab/Intrusion-Detection-System-Using-Machine-Learning) of CIC-IDS2017, five-fold cross-validation, ML layers only (the CSV has no packets for the rules to see).
+
+**Macro F1 0.892 ± 0.021**, against 0.736 for a logistic-regression baseline.
+
+| Class | Precision | Recall | F1 | Flows |
+|---|---|---|---|---|
+| BENIGN | 0.886 | 0.967 | 0.925 | 22719 |
+| Bot | 0.810 | 0.762 | 0.785 | 1956 |
+| BruteForce | 0.919 | 0.816 | 0.864 | 2767 |
+| DoS | 0.990 | 0.914 | 0.951 | 18984 |
+| Infiltration | 1.000 | 0.667 | 0.800 | 36 |
+| PortScan | 0.999 | 0.998 | 0.998 | 7938 |
+| WebAttack | 0.976 | 0.900 | 0.936 | 2180 |
+
+- 3.3% of benign flows are flagged as an attack. That is too many for flow-level alerts on a busy network, which is why the pipeline wants several flows as evidence before alerting on scans, floods, brute force and DNS tunnels.
+- **Duplicates matter.** 27% of these flows are copies of another flow's features, so folds are split by feature vector and never by row.
+- **10% of flows have features that also occur under a different label.** They stay in. Dropping them raised macro F1 to about 0.97 in a single-split check, but only by removing the hard cases.
+- Destination port is not a feature here. Attacks in this dataset hit fixed ports, so a model would learn the lab setup.
+
+**Attacks the model was never trained on** are mostly missed at flow level:
+
+| Unseen attack | Flagged by anomaly layer | Flagged as another attack |
+|---|---|---|
+| Bot | 1.4% | 0.0% |
+| BruteForce | 0.0% | 2.5% |
+| DoS | 32.5% | 0.2% |
+| Infiltration | 69.4% | 0.0% |
+| PortScan | 0.1% | 0.1% |
+| WebAttack | 0.0% | 1.8% |
+
+### Real packets: nDPI captures
+
+The whole pipeline on 610 benign captures of real apps and protocols and 11 attack captures from [ntop's nDPI](https://github.com/ntop/nDPI). The benign result is cross-validated by capture family.
+
+| | Trained on simulation only | + real benign traffic |
+|---|---|---|
+| Benign captures with a false alert | 69 (11.3%) | **17 (2.8%)** |
+| False alerts in total | 865 | **45** |
+| Macro F1 on simulated attacks | 0.998 | 0.998 |
+
+Detected, 6 of 11: `synscan`, `massscan`, `zmap`, and the DNS tunnels `dns-tunnel-iodine`, `dns_exfiltration` and `bad-dns-traffic`. **All six were caught by the rules, not the ML layers.**
+Missed, 5 of 11: `slowloris` (one connection), `slowdos`, `tcp_scan` (7 ports), `dns-exf` (one query) and `dnsteal` (5 queries). Most are too short to cross any sensible threshold.
+
+**The trade-off:** a wider idea of "normal" makes the anomaly layer less sensitive. In the simulated leave-one-attack-out test, Slowloris drops from 3/3 incidents detected to 0/3 when it is missing from training; the other five families stay at 3/3. Train without `--real-benign` if catching novel attacks matters more than false alerts.
+
+These captures also exposed three faults that simulated traffic had hidden, now fixed:
+
+1. R4 counted DNS *flows*. Real tunnels send hundreds of queries over one socket, so none were detected. It now counts queries.
+2. R1 mistook passive FTP for a port scan. It now ignores connections that carried data.
+3. Nothing in the rules covered one port tried on many hosts. R8 does.
+
+The attack captures were used to find and fix these faults, and R8's threshold of 10 hosts matches the size of the two sweep captures. Treat 6 of 11 as a development result, not an independent test.
+
+Reproduce it:
+
+```bash
+python -m netsentinel.datasets     # ~100 MB, pinned to exact commits
+python -m netsentinel.benchmark    # ~6 min, writes reports/real_metrics.md
+```
+
+For the full CIC-IDS2017 set, download the *MachineLearningCVE* CSVs from the [Canadian Institute for Cybersecurity](https://www.unb.ca/cic/datasets/ids-2017.html) and add `--cicids path/to/MachineLearningCVE/`.
+
+### Simulated traffic
+
+Train and test sets come from different simulation seeds, so no flow appears in both. These figures are for the simulation-only model.
+
+#### Experiment 1 — known attacks (flow-level)
 
 | Class | Precision | Recall | F1 | Support |
 |---|---|---|---|---|
@@ -105,7 +174,7 @@ Train and test sets come from **different simulation seeds**, so no flow appears
 
 Macro F1 0.998. DNS tunnelling is the hardest class because legitimate long DNS names (CDN, DKIM lookups) overlap with it — that's intentional in the simulator.
 
-### Experiment 2 — zero-day simulation (leave-one-attack-out)
+#### Experiment 2 — zero-day simulation (leave-one-attack-out)
 
 Each attack family is removed from training in turn; then we check what still catches it.
 
@@ -118,28 +187,18 @@ Each attack family is removed from training in turn; then we check what still ca
 | SSH-BruteForce | 0.0% | 3/3 |
 | Slowloris | 90.4% | 3/3 |
 
-**Key finding:** flow-level anomaly detection catches attacks whose individual flows are *unusual in shape* (exfiltration, Slowloris) but misses attacks made of *many normal-looking flows* (scans, brute force, tunnelling). The window-based rule layer closes exactly that gap, so every unseen family was still detected end-to-end.
+**In simulation,** flow-level anomaly detection catches attacks whose individual flows are *unusual in shape* (exfiltration, Slowloris) but misses attacks made of *many normal-looking flows* (scans, brute force, tunnelling). The window-based rule layer closes exactly that gap, so every unseen family was still detected end-to-end. The simulator's attacks were designed alongside those rules, so expect less on real traffic (see above).
 
-### Experiment 3 — false alerts
+#### Experiment 3 — false alerts
 
 **0 alerts per hour** on 30 minutes of attack-free traffic that includes deliberately tricky benign activity (cloud backups, git-over-SSH, refused connections, websocket keep-alives, long DNS names).
 
 Figures: `reports/confusion_matrix.png`, `reports/feature_importance.png`; full numbers in `reports/metrics.json`.
 
-### Training on CIC-IDS2017 (for your report)
-
-Download the *MachineLearningCVE* CSVs from the [Canadian Institute for Cybersecurity](https://www.unb.ca/cic/datasets/ids-2017.html), then:
-
-```bash
-python -m netsentinel.train --cicids path/to/MachineLearningCVE/ --max-rows 300000 --skip-zero-day
-```
-
-The column mapping is in `netsentinel/train.py` (`CIC_MAP`).
-
 ## Tests
 
 ```bash
-pytest -q     # 9 tests: flow assembly, TIME_WAIT, every rule, classifier accuracy, all attacks alerted,
+pytest -q     # 55 tests: flow assembly, TIME_WAIT, every rule, classifier accuracy, all attacks alerted,
               # zero alerts on benign traffic, pcap upload API end-to-end
 ```
 
@@ -150,9 +209,11 @@ netsentinel/
   flows.py       packet → flow assembly, 29 features
   simulator.py   labelled traffic generator (benign, hard negatives, 6 attacks) + pcap writer
   capture.py     pcap reader, live sniffer (Scapy)
-  rules.py       sliding-window rule engine (R1–R6)
+  rules.py       sliding-window rule engine (R1–R8)
   detector.py    RF + Isolation Forest + rules, alert manager, MITRE mapping
-  train.py       training, 3 experiments, plots, CIC-IDS2017 loader
+  train.py       training + simulated experiments, plots
+  datasets.py    real data: download, checks, CIC-IDS2017 loader
+  benchmark.py   evaluation on real flows and real captures
   store.py       SQLite alert store
   api.py         FastAPI service       templates/dashboard.html   live dashboard
   cli.py         simulate / analyze / live
@@ -168,7 +229,8 @@ Run live capture only on networks you own or are authorised to monitor.
 ## Limitations & future work
 
 - Encrypted payloads aren't inspected (flow statistics only) — JA3/TLS fingerprinting would add signal.
-- Simulated traffic is cleaner than real networks; final report numbers should come from CIC-IDS2017 / UNSW-NB15.
+- Attack training data is still simulated; only the benign side of the live model has seen real traffic. On real captures the ML attack classifier adds little beyond the rules.
+- CIC-IDS2017 is real traffic from a 2017 lab network, and the sample has no timestamps, so training on earlier days and testing on later ones wasn't possible.
 - Throughput is Python-bound (a few hundred flows/s including pcap parsing); a production version would use Zeek or CICFlowMeter for flow extraction.
 
 ## License

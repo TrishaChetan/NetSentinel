@@ -1,0 +1,373 @@
+{
+  "cicids": {
+    "dataset": "CIC-IDS2017 (OC2 Lab sample)",
+    "flows": 56580,
+    "distinct_feature_vectors": 41361,
+    "features": [
+      "duration",
+      "fwd_pkts",
+      "bwd_pkts",
+      "fwd_bytes",
+      "bwd_bytes",
+      "pkt_len_mean",
+      "pkt_len_std",
+      "pkt_len_max",
+      "pkt_len_min",
+      "fwd_pkt_len_mean",
+      "bwd_pkt_len_mean",
+      "flow_bytes_s",
+      "flow_pkts_s",
+      "iat_mean",
+      "iat_std",
+      "iat_max",
+      "iat_min",
+      "syn_cnt",
+      "fin_cnt",
+      "rst_cnt",
+      "psh_cnt",
+      "ack_cnt",
+      "down_up_ratio",
+      "avg_pkt_size"
+    ],
+    "protocol": "5-fold StratifiedGroupKFold, grouped by identical feature vector",
+    "macro_f1_mean": 0.8922,
+    "macro_f1_std": 0.0215,
+    "logistic_regression_macro_f1_mean": 0.7363,
+    "benign_flagged_as_attack": 0.0331,
+    "benign_flagged_by_anomaly_layer": 0.0097,
+    "flows_with_ambiguous_features": 0.1004,
+    "benign_flagged_excluding_ambiguous": 0.0187,
+    "per_class": {
+      "BENIGN": {
+        "precision": 0.8864,
+        "recall": 0.9669,
+        "f1-score": 0.9249,
+        "support": 22719.0
+      },
+      "Bot": {
+        "precision": 0.8099,
+        "recall": 0.7623,
+        "f1-score": 0.7854,
+        "support": 1956.0
+      },
+      "BruteForce": {
+        "precision": 0.9186,
+        "recall": 0.8157,
+        "f1-score": 0.8641,
+        "support": 2767.0
+      },
+      "DoS": {
+        "precision": 0.99,
+        "recall": 0.9141,
+        "f1-score": 0.9505,
+        "support": 18984.0
+      },
+      "Infiltration": {
+        "precision": 1.0,
+        "recall": 0.6667,
+        "f1-score": 0.8,
+        "support": 36.0
+      },
+      "PortScan": {
+        "precision": 0.9986,
+        "recall": 0.9982,
+        "f1-score": 0.9984,
+        "support": 7938.0
+      },
+      "WebAttack": {
+        "precision": 0.9761,
+        "recall": 0.9,
+        "f1-score": 0.9365,
+        "support": 2180.0
+      }
+    },
+    "unseen_attack": {
+      "Bot": {
+        "flows": 1956,
+        "flagged_by_anomaly_layer": 0.0143,
+        "flagged_as_another_attack": 0.0
+      },
+      "BruteForce": {
+        "flows": 2767,
+        "flagged_by_anomaly_layer": 0.0,
+        "flagged_as_another_attack": 0.0246
+      },
+      "DoS": {
+        "flows": 18984,
+        "flagged_by_anomaly_layer": 0.3245,
+        "flagged_as_another_attack": 0.0016
+      },
+      "Infiltration": {
+        "flows": 36,
+        "flagged_by_anomaly_layer": 0.6944,
+        "flagged_as_another_attack": 0.0
+      },
+      "PortScan": {
+        "flows": 7938,
+        "flagged_by_anomaly_layer": 0.0011,
+        "flagged_as_another_attack": 0.0009
+      },
+      "WebAttack": {
+        "flows": 2180,
+        "flagged_by_anomaly_layer": 0.0,
+        "flagged_as_another_attack": 0.0183
+      }
+    }
+  },
+  "captures": {
+    "source": "nDPI @ 01c3c3919a",
+    "capture_families": 365,
+    "benign": {
+      "simulated_only": {
+        "captures": 610,
+        "flows": 8232,
+        "captures_with_false_alert": 69,
+        "share_of_captures_with_false_alert": 0.1131,
+        "false_alerts": 865,
+        "by_layer": {
+          "anomaly": 264,
+          "ml": 582,
+          "rules": 19
+        },
+        "by_type": {
+          "PortScan": 561,
+          "Anomaly": 264,
+          "C2-Beacon": 19,
+          "DNS-Tunneling": 18,
+          "Slowloris": 3
+        }
+      },
+      "with_real_benign": {
+        "captures": 610,
+        "flows": 8232,
+        "captures_with_false_alert": 17,
+        "share_of_captures_with_false_alert": 0.0279,
+        "false_alerts": 45,
+        "by_layer": {
+          "anomaly": 25,
+          "rules": 19,
+          "ml": 1
+        },
+        "by_type": {
+          "Anomaly": 25,
+          "C2-Beacon": 19,
+          "DNS-Tunneling": 1
+        }
+      }
+    },
+    "attacks": {
+      "bad-dns-traffic.pcap": {
+        "expected": "DNS-Tunneling",
+        "packets": 382,
+        "simulated_only": {
+          "correct": true,
+          "alerts": [
+            "DNS-Tunneling"
+          ],
+          "sources": [
+            "rule:R4-DNSTUNNEL"
+          ]
+        },
+        "with_real_benign": {
+          "correct": true,
+          "alerts": [
+            "DNS-Tunneling"
+          ],
+          "sources": [
+            "rule:R4-DNSTUNNEL"
+          ]
+        }
+      },
+      "dns-exf.pcap": {
+        "expected": "DNS-Tunneling",
+        "packets": 2,
+        "simulated_only": {
+          "correct": false,
+          "alerts": [],
+          "sources": []
+        },
+        "with_real_benign": {
+          "correct": false,
+          "alerts": [],
+          "sources": []
+        }
+      },
+      "dns-tunnel-iodine.pcap": {
+        "expected": "DNS-Tunneling",
+        "packets": 434,
+        "simulated_only": {
+          "correct": true,
+          "alerts": [
+            "DNS-Tunneling"
+          ],
+          "sources": [
+            "rule:R4-DNSTUNNEL"
+          ]
+        },
+        "with_real_benign": {
+          "correct": true,
+          "alerts": [
+            "DNS-Tunneling"
+          ],
+          "sources": [
+            "rule:R4-DNSTUNNEL"
+          ]
+        }
+      },
+      "dns_exfiltration.pcap": {
+        "expected": "DNS-Tunneling",
+        "packets": 300,
+        "simulated_only": {
+          "correct": true,
+          "alerts": [
+            "DNS-Tunneling"
+          ],
+          "sources": [
+            "rule:R4-DNSTUNNEL"
+          ]
+        },
+        "with_real_benign": {
+          "correct": true,
+          "alerts": [
+            "DNS-Tunneling"
+          ],
+          "sources": [
+            "rule:R4-DNSTUNNEL"
+          ]
+        }
+      },
+      "dnsteal.pcap": {
+        "expected": "DNS-Tunneling",
+        "packets": 10,
+        "simulated_only": {
+          "correct": false,
+          "alerts": [],
+          "sources": []
+        },
+        "with_real_benign": {
+          "correct": false,
+          "alerts": [],
+          "sources": []
+        }
+      },
+      "massscan.pcap": {
+        "expected": "PortScan",
+        "packets": 10,
+        "simulated_only": {
+          "correct": true,
+          "alerts": [
+            "PortScan"
+          ],
+          "sources": [
+            "ml",
+            "rule:R8-SWEEP"
+          ]
+        },
+        "with_real_benign": {
+          "correct": true,
+          "alerts": [
+            "PortScan"
+          ],
+          "sources": [
+            "rule:R8-SWEEP"
+          ]
+        }
+      },
+      "slowdos.pcap": {
+        "expected": "Slowloris",
+        "packets": 77,
+        "simulated_only": {
+          "correct": false,
+          "alerts": [
+            "PortScan"
+          ],
+          "sources": []
+        },
+        "with_real_benign": {
+          "correct": false,
+          "alerts": [],
+          "sources": []
+        }
+      },
+      "slowloris.pcap": {
+        "expected": "Slowloris",
+        "packets": 14,
+        "simulated_only": {
+          "correct": false,
+          "alerts": [],
+          "sources": []
+        },
+        "with_real_benign": {
+          "correct": false,
+          "alerts": [],
+          "sources": []
+        }
+      },
+      "synscan.pcap": {
+        "expected": "PortScan",
+        "packets": 2011,
+        "simulated_only": {
+          "correct": true,
+          "alerts": [
+            "Anomaly",
+            "PortScan"
+          ],
+          "sources": [
+            "ml"
+          ]
+        },
+        "with_real_benign": {
+          "correct": true,
+          "alerts": [
+            "Anomaly",
+            "PortScan"
+          ],
+          "sources": [
+            "rule:R1-PORTSCAN"
+          ]
+        }
+      },
+      "tcp_scan.pcapng": {
+        "expected": "PortScan",
+        "packets": 18,
+        "simulated_only": {
+          "correct": false,
+          "alerts": [],
+          "sources": []
+        },
+        "with_real_benign": {
+          "correct": false,
+          "alerts": [],
+          "sources": []
+        }
+      },
+      "zmap.pcap": {
+        "expected": "PortScan",
+        "packets": 10,
+        "simulated_only": {
+          "correct": true,
+          "alerts": [
+            "PortScan"
+          ],
+          "sources": [
+            "ml",
+            "rule:R8-SWEEP"
+          ]
+        },
+        "with_real_benign": {
+          "correct": true,
+          "alerts": [
+            "PortScan"
+          ],
+          "sources": [
+            "rule:R8-SWEEP"
+          ]
+        }
+      }
+    },
+    "simulated_test_macro_f1": {
+      "simulated_only": 0.9976,
+      "with_real_benign": 0.9976
+    }
+  }
+}
